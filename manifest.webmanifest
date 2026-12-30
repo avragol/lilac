@@ -1,0 +1,18 @@
+{
+  "id": "/lilac/",
+  "scope": "/lilac/",
+  "name": "טיפות",
+  "short_name": "טיפות",
+  "description": "תזכורות לטיפות עיניים",
+  "lang": "he",
+  "dir": "rtl",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#D9CBEB",
+  "theme_color": "#D9CBEB",
+  "icons": [
+    { "src": "icons/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -2,7 +2,6 @@
   "name": "lilac",
   "private": true,
   "scripts": {
-    "build": "node scripts/build-alarms.js",
-    "test": "node --test 'tests/*.test.js'"
+    "test": "node --test 'tests/*.test.*js'"
   }
 }

@@ -3,16 +3,17 @@
 An installable web app (PWA) that reminds a person to take eye drops after laser surgery. Hebrew, right to left, made for iPhone.
 
 - `rx.js`: the schedule as data. All dates come from one constant, `surgery`.
-- `core.js`: the logic (hours, waits, status, calendar files). No DOM.
+- `core.js`: the logic (hours, waits, status, times and texts of the reminders). No DOM.
 - `flower.js`, `app.js`, `styles.css`: the interface.
-- `alarms/*.ics`: calendar files, one for each possible hour of the first round. The alarms ring from the calendar of the phone.
+- `push.js`, `sw.js`, `worker/`: the reminders. A Cloudflare Worker sends a push at the time of each round, and one more after 15 minutes if the round is not marked.
+- `alarms/*.ics`: old calendar files. The app does not use them. They stay online only for a phone that still has the old calendar.
 
 After a change in `rx.js` or `core.js`:
 
 ```bash
-npm run build && npm test
+npm test
 ```
 
-There is no server and no tracking. Everything a person marks stays on their phone. The name comes from the link (`#name=...`), and a browser does not send that part to the server.
+There is no tracking. What a person marks stays on their phone. If they turn on the reminders, the server stores the push address of the phone and a list of times: no name, no medicine. The name comes from the link (`#name=...`), and a browser does not send that part to the server.
 
 This app repeats a prescription sheet. It does not give medical advice.

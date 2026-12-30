@@ -109,6 +109,51 @@
     });
   }
 
+  /* When a slot asks for its next drop: five minutes after the first drop of the round, else its hour. */
+  function opens(rx, state, s) {
+    const i = s.doses.findIndex((d) => !state.log[d.key]);
+    return i > 0 ? state.log[s.doses[i - 1].key] + rx.gap * MIN : s.opensAt || s.ts;
+  }
+
+  /*
+   * When the server should send a push: at the time of each round, and 15 minutes later. After the
+   * five-minute wait it is one minute late, so the timer on the screen comes first.
+   * Marking a round takes its times off the list.
+   */
+  function pushTimes(rx, state, now) {
+    const out = new Set(), today = dayKey(new Date(now)), from = addDays(today, -1);      // late tears can pass midnight
+    for (let d = from > startDay(rx) ? from : startDay(rx); d <= endDay(rx); d = addDays(d, 1)) {
+      for (const s of d <= today ? dayView(rx, state, d, now) : daySlots(rx, state.first, d)) {
+        if (s.doses.every((x) => state.log[x.key])) continue;
+        const open = opens(rx, state, s);
+        out.add(state.log[s.doses[0].key] ? open + MIN : open);
+        out.add(open + 15 * MIN);
+      }
+    }
+    return [...out].filter((t) => t > now).sort((a, b) => a - b);
+  }
+
+  /* The text of a push, from what is true on the phone at this moment. It names the drops that opened last. */
+  function message(rx, state, now) {
+    const name = (d) => rx.meds[d.med].name;
+    const left = (s) => s.doses.filter((d) => !state.log[d.key]).map(name).join(' ואז ');
+    const you = state.name ? `${state.name}, ` : '';
+    const soon = now + MIN, today = dayKey(new Date(now));                  // the clock of the phone can be a little behind
+    const due = [addDays(today, -1), today].flatMap((d) => dayView(rx, state, d, soon))
+      .filter((s) => s.status === 'due' && opens(rx, state, s) <= soon)
+      .sort((a, b) => opens(rx, state, b) - opens(rx, state, a));
+    if (!due.length) {
+      const next = focus(rx, state, now);
+      if (!next) return { title: 'הטיפול הסתיים', body: 'אין יותר תזכורות.' };
+      return { title: 'הכול מסומן', body: `הטיפות הבאות: ${left(next)} ב־${clock(opens(rx, state, next))}.` };
+    }
+    const [s, older] = due, open = opens(rx, state, s);
+    const also = older ? ` גם הסבב של ${hhmm(older.min)} עוד לא סומן.` : '';
+    if (now >= open + 10 * MIN) return { title: `${you}הסבב של ${hhmm(s.min)} עוד לא סומן`, body: `${left(s)}. כבר טפטפת? אפשר לסמן באפליקציה.${also}` };
+    const why = state.log[s.doses[0].key] ? `עברו ${rx.gap} דקות מאז ${name(s.doses[0])}.` : s.opensAt > s.ts ? 'עברה שעה מאז לוטמקס.' : `הסבב של ${hhmm(s.min)}.`;
+    return { title: `${you}עכשיו ${left(s)}`, body: why + also };
+  }
+
   function changesOn(rx, day) {
     return Object.keys(rx.meds)
       .map((med) => ({ med, was: countOn(rx, addDays(day, -1), med), now: countOn(rx, day, med) }))
@@ -148,57 +193,9 @@
     return `בעוד ${ht}${r === 0 ? '' : r === 1 ? ' ודקה' : r === 2 ? ' ושתי דקות' : ` ו־${r} דקות`}`;
   }
 
-  /* ---------- calendar file ---------- */
-
-  const icsText = (s) => String(s).replace(/([\\;,])/g, '\\$1').replace(/\n/g, '\\n');
-  function fold(line) {                       // RFC 5545: at most 75 octets, never inside a character
-    const enc = new TextEncoder();
-    let out = '', size = 0;
-    for (const ch of line) {
-      const n = enc.encode(ch).length;
-      if (size + n > 73) { out += '\r\n '; size = 1; }
-      out += ch; size += n;
-    }
-    return out;
-  }
-
-  /* Days in a row with the same time and medicines become one repeating event. */
-  function runs(rx, first) {
-    const open = new Map(), out = [];
-    for (let day = rx.alarmsFrom; day <= endDay(rx); day = addDays(day, 1)) {
-      for (const s of daySlots(rx, first, day)) {
-        const meds = s.doses.map((d) => d.med);
-        const sig = `${s.min}-${meds.join('-')}`;
-        const run = open.get(sig);
-        if (run && addDays(run.last, 1) === day) { run.count++; run.last = day; continue; }
-        const r = { sig, day, min: s.min, meds, last: day, count: 1 };
-        open.set(sig, r); out.push(r);
-      }
-    }
-    return out;
-  }
-
-  function ics(rx, first) {
-    const name = (m) => rx.meds[m].name;
-    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//lilac//eye drops//HE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-      'X-WR-CALNAME:טיפות עיניים', 'X-APPLE-CALENDAR-COLOR:#9B72CF', 'REFRESH-INTERVAL;VALUE=DURATION:PT12H', 'X-PUBLISHED-TTL:PT12H'];
-    for (const r of runs(rx, first)) {
-      const local = (min) => `${r.day.replace(/-/g, '')}T${hhmm(min).replace(':', '')}00`;
-      const title = `💧 ${r.meds.map(name).join(', ואחרי 5 דקות ')}`;
-      const note = r.meds[0] === 'tears' ? 'שעה אחרי לוטמקס.' : r.meds.length > 1 ? 'להמתין 5 דקות בין הטיפות.' : '';
-      lines.push('BEGIN:VEVENT', `UID:${r.sig}-${r.day}@lilac`, `DTSTAMP:${rx.alarmsFrom.replace(/-/g, '')}T000000Z`,
-        `DTSTART:${local(r.min)}`, `DTEND:${local(r.min + 10)}`,          // local time: follows the clock of the phone
-        `RRULE:FREQ=DAILY;COUNT=${r.count}`, `SUMMARY:${icsText(title)}`,
-        ...(note ? [`DESCRIPTION:${icsText(note)}`] : []), 'TRANSP:TRANSPARENT',
-        'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(title)}`, 'TRIGGER:PT0S', 'END:VALARM', 'END:VEVENT');
-    }
-    lines.push('END:VCALENDAR');
-    return lines.map(fold).join('\r\n') + '\r\n';
-  }
-
   return {
     MIN, WINDOW, EARLY, dayKey, parseDay, addDays, addMonths, diffDays, at, hhmm, toMin, clock,
-    startDay, endDay, phaseOn, daySlots, countOn, dayView, focus, step, petals, changesOn, stats,
-    dateText, weekday, times, until, runs, ics,
+    startDay, endDay, phaseOn, daySlots, countOn, dayView, focus, step, petals, pushTimes, message, changesOn, stats,
+    dateText, weekday, times, until,
   };
 });

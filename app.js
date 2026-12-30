@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const C = self.Core, RX = self.RX, Flower = self.Flower;
+  const C = self.Core, RX = self.RX, Flower = self.Flower, Push = self.Push;
   const KEY = 'lilac.v1';
   const $ = (s, root = document) => root.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -11,7 +11,7 @@
 
   /* ---------- state ---------- */
 
-  const blank = { name: '', browser: false, checked: false, first: '', since: 0, log: {}, alarms: '', alarmsAt: 0, heard: '', theme: 'auto', voice: false };
+  const blank = { name: '', browser: false, checked: false, first: '', since: 0, log: {}, heard: '', theme: 'auto', voice: false };
   let S = load();
   let tab = 'today', session = null, picked = null, lastStep = '';
 
@@ -23,8 +23,62 @@
     if (!s.log || typeof s.log !== 'object') s.log = {};
     return s;
   }
-  function save() {
+  function store() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('השמירה נכשלה. אולי הזיכרון בטלפון מלא.'); }
+  }
+  function save() { store(); syncPush(); }
+
+  /* ---------- reminders ---------- */
+
+  let running = null, again = false;
+  function syncPush() {
+    const p = S.push;
+    if (!p || !p.on || !S.first) return Promise.resolve();
+    again = true;
+    running = running || (async () => {
+      try {
+        while (again && S.push === p) {
+          again = false;
+          const { name, first, since, log } = S;
+          await (await caches.open('lilac-state')).put('state', new Response(JSON.stringify({ name, first, since, log })));
+          p.rev = Math.max(now(), p.rev + 1);
+          store();
+          await Push.sync(p, C.pushTimes(RX, S, now()));
+        }
+        p.failed = false;
+      } catch (e) { p.failed = true; }                            // tried again when she opens the app or the network is back
+      store();
+    })().finally(() => { running = null; });
+    return running;
+  }
+
+  async function startPush() {
+    let answer = 'denied';
+    try { answer = await Notification.requestPermission(); } catch (e) { /* same as a no */ }
+    if (answer !== 'granted') { toast('ההתראות חסומות. אפשר לאשר אותן בהגדרות הטלפון: עדכונים, טיפות.'); return; }
+    const before = S.push;
+    S.push = { on: true, id: Push.newId(), rev: 0, failed: false };
+    toast('מתחברים');
+    await syncPush();
+    if (S.push.failed) { S.push = before; store(); render(); toast('אין חיבור לשרת. אפשר לנסות שוב עוד מעט.'); return; }
+    S.heard = ''; store(); render(); scrollTo(0, 0); testPush();
+  }
+  async function stopPush() {
+    const { id } = S.push;
+    S.push = { on: false }; store(); render();
+    toast('ההתראות כבויות. הטלפון לא יזכיר לטפטף.');
+    await running;                                                // a sync on its way must not turn them on again
+    Push.stop(id).catch(() => {});
+  }
+  async function testPush() {
+    try {
+      try { await Push.test(S.push.id); } catch (e) {
+        if (e.status !== 410 && e.status !== 404) throw e;
+        await syncPush();                                         // gets a new push address
+        await Push.test(S.push.id);
+      }
+      toast('עוד רגע תגיע התראת ניסיון.');
+    } catch (e) { toast('ההתראה לא נשלחה. אפשר לנסות שוב עוד כמה שניות.'); }
   }
 
   const fromLink = (new URLSearchParams(location.hash.slice(1)).get('name') || '').trim().slice(0, 30);
@@ -86,8 +140,6 @@
 
   /* ---------- first use ---------- */
 
-  const alarmPath = () => `${location.host}${location.pathname.replace(/[^/]*$/, '')}alarms/${S.first.replace(':', '')}.ics`;
-
   function installView() {
     const full = Array.from({ length: C.diffDays(C.startDay(RX), C.endDay(RX)) + 1 }, (_, i) => ({ day: i, petals: ['done', 'done', 'done', 'done'] }));
     return `<div class="page intro">${Flower.branch(full)}
@@ -132,23 +184,17 @@
     </div>`;
   }
 
-  function alarmsView() {
-    return `<div class="page intro">
-      <h1>ההתראות מצלצלות מהיומן של האייפון</h1>
-      <p class="lead">ככה הן מגיעות בזמן גם כשהאפליקציה סגורה וגם בלי אינטרנט.</p>
-      ${S.replace ? '<div class="note">היומן "טיפות עיניים" כבר בטלפון? קודם מסירים אותו, כדי שלא יהיו התראות כפולות: באפליקציה לוח שנה, לוחצים על <b>לוחות שנה</b>, על ⓘ ליד השם, ומסירים.</div>' : ''}
-      <a class="btn main" data-act="subscribe" href="webcal://${esc(alarmPath())}">להוסיף את ההתראות</a>
-      <p class="small">האייפון ישאל אם להוסיף את היומן "טיפות עיניים". מאשרים, ואם מופיעה האפשרות <b>הסרת התראות</b>, משאירים אותה כבויה.</p>
-      ${button('alarms-ok', 'הוספתי', 'second')}
-      ${button('alarms-later', 'אחר כך', 'quiet')}
-      ${secondWay()}
-    </div>`;
-  }
+  const noPush = () => (installed ? 'צריך iOS 16.4 או חדש יותר. באייפון: הגדרות, כללי, עדכון תוכנה.' : 'הן עובדות רק אחרי שמוסיפים את האפליקציה למסך הבית.');
 
-  function secondWay() {
-    const href = installed ? `x-safari-https://${alarmPath()}` : `https://${alarmPath()}`;
-    return `<details class="more"><summary>לא נפתח כלום?</summary>
-      <p>יש דרך שנייה: <a href="${esc(href)}">לפתוח את קובץ ההתראות ב־Safari</a>, ואז לבחור <b>להוסיף הכול</b>. אם אפשר, כדאי לשמור ביומן חדש, כדי שיהיה קל למחוק.</p></details>`;
+  function pushView() {
+    if (!Push.can) return `<div class="page intro"><h1>כאן אין התראות</h1><p class="lead">${noPush()}</p>${button('push-later', 'להמשיך בלי התראות', 'second')}</div>`;
+    return `<div class="page intro">
+      <h1>נשאר להפעיל את ההתראות</h1>
+      <p class="lead">בזמן של כל סבב תגיע התראה. אם הסבב לא סומן, תגיע עוד אחת אחרי 15 דקות.</p>
+      ${button('push-on', 'להפעיל את ההתראות')}
+      <p class="small">ההתראות מגיעות רק כשיש לטלפון אינטרנט. לשרת נשלחות רק השעות, בלי שם ובלי תרופות.</p>
+      ${button('push-later', 'אחר כך', 'quiet')}
+    </div>`;
   }
 
   /* ---------- today ---------- */
@@ -189,14 +235,17 @@
   /* One message at a time: the most useful one. */
   function noteHtml(view, t) {
     if (todayKey() > C.endDay(RX)) return '';
-    if (S.alarms !== S.first) return `<div class="note"><p><b>ההתראות עוד לא ביומן.</b> בלעדיהן הטלפון לא יצלצל.</p>${button('alarms-open', 'להוסיף עכשיו', 'second')}</div>`;
-    if (!S.heard) {
-      const rang = view.filter((s) => s.ts > S.alarmsAt + C.MIN && s.ts < t - C.MIN).pop();
-      if (rang) return `<div class="note"><p>ב־${C.hhmm(rang.min)} הטלפון היה אמור לצלצל. שמעת?</p><div class="row">${button('heard-yes', 'כן', 'second')}${button('heard-no', 'לא', 'second')}</div></div>`;
+    if (!S.push || !S.push.on) {
+      return Push.can ? `<div class="note"><p><b>ההתראות כבויות.</b> הטלפון לא יזכיר לטפטף.</p>${button('push-on', 'להפעיל עכשיו', 'second')}</div>`
+        : `<div class="note"><p><b>כאן אין התראות.</b> ${noPush()}</p></div>`;
     }
+    if (Notification.permission !== 'granted') return '<div class="note"><p><b>ההתראות חסומות בטלפון.</b> בהגדרות: עדכונים, טיפות. מפעילים שם עדכונים וצלילים.</p></div>';
+    if (S.push.failed) return `<div class="note"><p><b>העדכון האחרון לא הגיע לשרת.</b> בודקים שיש אינטרנט. בינתיים ההתראות מגיעות לפי מה שהיה קודם.</p>${button('push-retry', 'לנסות שוב', 'second')}</div>`;
+    if (!S.heard) return `<div class="note"><p>שלחתי התראת ניסיון. היא הגיעה?</p><div class="row">${button('heard-yes', 'כן', 'second')}${button('heard-no', 'לא', 'second')}</div></div>`;
     if (S.heard === 'no') {
-      return `<div class="note"><p><b>מסדרים את ההתראות:</b></p><ol><li>הגדרות, עדכונים, לוח שנה: מפעילים עדכונים וצלילים.</li><li>בודקים שהטלפון לא על שקט ולא במצב ריכוז.</li><li>בלוח שנה, ⓘ ליד "טיפות עיניים": <b>הסרת התראות</b> צריכה להיות כבויה.</li></ol>${secondWay()}${button('heard-retry', 'סידרתי, לבדוק בסבב הבא', 'second')}</div>`;
+      return `<div class="note"><p><b>מסדרים את ההתראות:</b></p><ol><li>הגדרות, עדכונים, טיפות: מפעילים עדכונים וצלילים.</li><li>בודקים שהטלפון לא על שקט ולא במצב ריכוז.</li><li>בודקים שיש אינטרנט.</li></ol>${button('push-test', 'לשלוח שוב', 'second')}</div>`;
     }
+    if (/:/.test(S.alarms)) return `<div class="note"><p><b>היומן "טיפות עיניים" כבר לא נחוץ.</b> כדי שלא יהיו התראות כפולות, מסירים אותו: באפליקציה לוח שנה, לוחצים על <b>לוחות שנה</b>, על ⓘ ליד השם, ומסירים.</p>${button('calendar-gone', 'הסרתי', 'second')}</div>`;
     const line = (html) => `<div class="note"><p>${html}</p></div>`;
     const change = (day, c, when) => c.now === 0
       ? `<b>${when} כבר בלי ${med(c.med).name}.</b> לפי הדף, מפסיקים אחרי ${C.dateText(C.addDays(day, -1))}.`
@@ -318,9 +367,16 @@
       <label class="field">הסבב הראשון בבוקר<select id="first">${RX.firstTimes.map((x) => `<option ${x === S.first ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="field">השם שלך<input id="name" maxlength="30" value="${esc(S.name)}"></label>
       <button class="switch" role="switch" aria-checked="${on(S.voice)}" data-act="voice"><span>הקראה בקול בזמן הטפטוף<small>כשקשה להסתכל על המסך</small></span><i></i></button>
-      <div class="field">צבעי המסך<div class="chips three">${[['auto', 'כמו הטלפון'], ['light', 'בהיר'], ['dark', 'כהה']].map(([v, l]) => `<button data-act="set-theme" data-theme="${v}" aria-pressed="${on(S.theme === v)}">${l}</button>`).join('')}</div></div>
-      ${button('alarms-open', 'ההתראות ביומן', 'second')}
+      ${pushSettings()}
+      <div class="field">צבעי המסך<div class="chips three">${[['auto', 'כמו הטלפון'], ['light', 'בהיר'], ['dark', 'כהה']].map(([v, l]) => `<button data-act="set-theme" data-to="${v}" aria-pressed="${on(S.theme === v)}">${l}</button>`).join('')}</div></div>
     </div>${tabs()}`;
+  }
+
+  function pushSettings() {
+    if (!Push.can) return `<p class="small">אין כאן התראות. ${noPush()}</p>`;
+    const on = !!(S.push && S.push.on);
+    const how = !on ? 'כבויות. הטלפון לא יזכיר לטפטף.' : S.push.failed ? 'העדכון האחרון לא הגיע לשרת' : 'פועלות';
+    return `<button class="switch" role="switch" aria-checked="${on}" data-act="${on ? 'push-off' : 'push-on'}"><span>התראות<small>${how}</small></span><i></i></button>${on ? button('push-test', 'לשלוח התראת ניסיון', 'second') + '<p></p>' : ''}`;
   }
 
   /* ---------- a round, step by step ---------- */
@@ -358,7 +414,7 @@
         speak(`${waited ? 'הזמן עבר. ' : ''}${m.name}, בכל עין שנותחה.`);
       } else if (st.kind === 'wait') {
         el.className = 'wait';
-        el.innerHTML = `${top}<div class="body"><div class="dial"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="88"/><circle id="arc" cx="100" cy="100" r="88" pathLength="1"/></svg><p id="clock"></p></div><h1 tabindex="-1">ואז ${m.name}</h1><p>אפשר לעצום עיניים. יישמע צליל כשהזמן עובר, אם המסך נשאר פתוח.</p></div>`;
+        el.innerHTML = `${top}<div class="body"><div class="dial"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="88"/><circle id="arc" cx="100" cy="100" r="88" pathLength="1"/></svg><p id="clock"></p></div><h1 tabindex="-1">ואז ${m.name}</h1><p>${S.push && S.push.on && !S.push.failed ? 'אפשר לעצום עיניים, וגם לנעול את הטלפון: דקה אחרי שהזמן עובר תגיע תזכורת.' : 'אפשר לעצום עיניים. יישמע צליל כשהזמן עובר, אם המסך נשאר פתוח.'}</p></div>`;
         speak(`עכשיו מחכים ${RX.gap} דקות, ואז ${m.name}.`);
       } else {
         const next = C.focus(RX, S, t);
@@ -403,13 +459,11 @@
   }
 
   function render() {
-    const setup = !installed && !S.browser ? installView : !S.checked ? checkView : !S.first ? timeView : !S.alarms ? alarmsView : null;
+    const setup = !installed && !S.browser ? installView : !S.checked ? checkView : !S.first ? timeView : !S.push ? pushView : null;
     document.body.classList.toggle('setup', !!setup);
     if (setup) { $('#app').innerHTML = setup(); return; }
     if (tab === 'today') renderToday(); else if (tab === 'branch') renderBranch(); else renderMore();
   }
-
-  function setAlarms(value) { S.alarms = value; S.alarmsAt = now(); S.heard = ''; delete S.replace; delete S.kept; save(); tab = 'today'; render(); scrollTo(0, 0); }
 
   const acts = {
     browser() { S.browser = true; save(); render(); },
@@ -417,17 +471,16 @@
     'dates-bad'() { $('#bad').hidden = false; $('#bad').scrollIntoView({ behavior: 'smooth' }); },
     pick(b) { picked = b.dataset.time; render(); $(`[data-time="${picked}"]`).focus(); },
     'time-ok'() { S.first = picked || '08:00'; S.since = S.since || now(); save(); render(); scrollTo(0, 0); },
-    'alarms-ok'() { setAlarms(S.first); },
-    'alarms-later'() {
-      if (S.kept !== S.first) { delete S.kept; setAlarms('later'); return; }
-      S.alarms = S.kept; delete S.kept; delete S.replace; save(); render();                  // she only looked: nothing changed
-    },
-    'alarms-open'() { S.kept = S.alarms; S.replace = S.alarms === S.first || S.replace || undefined; S.alarms = ''; save(); render(); scrollTo(0, 0); },
-    'heard-yes'() { S.heard = 'yes'; save(); render(); toast('מעולה. מכאן אני מצלצל בזמן.'); },
+    'heard-yes'() { S.heard = 'yes'; save(); render(); toast('מעולה. מכאן אני מזכיר בזמן.'); },
     'heard-no'() { S.heard = 'no'; save(); render(); },
-    'heard-retry'() { S.heard = ''; S.alarmsAt = now(); save(); render(); },
+    'push-on'() { startPush(); },
+    'push-later'() { S.push = { on: false }; store(); render(); scrollTo(0, 0); },
+    'push-retry'() { syncPush().then(render); },
+    'push-off'() { stopPush(); },
+    'push-test'() { S.heard = ''; store(); render(); testPush(); },
+    'calendar-gone'() { delete S.alarms; store(); render(); },
     theme() { S.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; save(); theme(); },
-    'set-theme'(b) { S.theme = b.dataset.theme; save(); theme(); render(); },
+    'set-theme'(b) { S.theme = b.dataset.to; save(); theme(); render(); },
     voice() { S.voice = !S.voice; save(); if (session) { lastStep = ''; renderSession(); } else render(); },
     tab(b) { tab = b.dataset.tab; $('#app').innerHTML = ''; render(); scrollTo(0, 0); },
     start() { const s = C.focus(RX, S, now()); if (s) openSession(s); },
@@ -464,7 +517,9 @@
     if (e.key === 'Escape' && session) closeSession();
   });
   document.addEventListener('change', (e) => {
-    if (e.target.id === 'first') { S.first = e.target.value; S.replace = S.alarms !== 'later' || undefined; S.alarms = ''; save(); render(); scrollTo(0, 0); }
+    if (e.target.id === 'first') { S.first = e.target.value; store();
+      syncPush().then(() => { render(); toast(!S.push.on ? 'השעות השתנו.' : S.push.failed ? 'השעות השתנו, אבל העדכון לא הגיע לשרת.' : 'השעות השתנו, וגם ההתראות.'); });
+    }
     if (e.target.id === 'name' && S.checked) { S.name = e.target.value.trim().slice(0, 30); save(); }
   });
 
@@ -474,10 +529,13 @@
   setInterval(() => { if (!session && tab === 'today' && !document.body.classList.contains('setup')) renderToday(); }, 5000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
+    syncPush();
     if (session) { keepScreenOn(true); renderSession(); } else if (tab !== 'more') render();
   });
 
-  theme(); render();
+  addEventListener('online', syncPush);
+
+  theme(); render(); syncPush();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();

@@ -1,8 +1,6 @@
 process.env.TZ = 'Asia/Jerusalem';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const C = require('../core.js');
 const RX = require('../rx.js');
 
@@ -109,38 +107,6 @@ test('changes are announced on the right days', () => {
   assert.deepEqual(C.changesOn(RX, '2027-01-06'), [{ med: 'vigamox', was: 4, now: 0 }]);
   assert.deepEqual(C.changesOn(RX, '2027-01-22'), [{ med: 'lotemax', was: 4, now: 3 }]);
   assert.deepEqual(C.changesOn(RX, '2027-01-10'), []);
-});
-
-/* Reads the calendar file back, on its own, and compares every alarm with the schedule. */
-function expand(text) {
-  const out = [];
-  for (const e of text.replace(/\r\n /g, '').split('BEGIN:VEVENT').slice(1)) {
-    const [, y, m, d, h, mi] = e.match(/DTSTART:(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)00/);
-    const count = +e.match(/COUNT=(\d+)/)[1];
-    assert.equal(e.match(/BEGIN:VALARM/g).length, 1);
-    assert.ok(e.includes('TRIGGER:PT0S'));
-    const names = Object.keys(RX.meds).filter((k) => e.match(/SUMMARY:(.*)/)[1].includes(RX.meds[k].name));
-    for (let i = 0; i < count; i++) out.push(`${C.dayKey(new Date(+y, m - 1, +d + i))} ${h}:${mi} ${names}`);
-  }
-  return out.sort();
-}
-
-test('calendar files hold exactly the scheduled alarms, for each first time', () => {
-  for (const t of RX.firstTimes) {
-    const want = all.filter((d) => d >= RX.alarmsFrom).flatMap((d) => C.daySlots(RX, t, d))
-      .map((s) => `${s.day} ${C.hhmm(s.min)} ${s.doses.map((d) => d.med)}`).sort();
-    const text = C.ics(RX, t);
-    assert.deepEqual(expand(text), want);
-    for (const l of text.split('\r\n')) assert.ok(Buffer.byteLength(l) <= 75, l);
-    const uids = text.match(/^UID:.*$/gm);
-    assert.equal(new Set(uids).size, uids.length);
-  }
-});
-
-test('the published calendar files are up to date', () => {
-  for (const [name, text] of Object.entries(require('../scripts/build-alarms.js'))) {
-    assert.equal(fs.readFileSync(path.join(__dirname, '..', 'alarms', name), 'utf8'), text, `${name}: run npm run build`);
-  }
 });
 
 test('Hebrew counts', () => {

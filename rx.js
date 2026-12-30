@@ -1,4 +1,4 @@
-/* The prescription sheet, as data. After a change here, run: npm run build */
+/* The prescription sheet, as data. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./core.js'));
   else root.RX = factory(root.Core);
@@ -12,7 +12,6 @@
 
   return {
     surgery,
-    alarmsFrom: '2026-12-31',        // calendar files hold no days before this one
     firstTimes: ['06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00'],
     gap: 5,                          // sheet: 5 minutes between 1 and 2
     tearsGap: 60,                    // sheet: one hour between 2 and 3

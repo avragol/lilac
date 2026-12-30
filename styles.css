@@ -146,7 +146,7 @@ nav [aria-current="page"] { color: var(--plum); } nav [aria-current="page"] .ico
 .dial circle { fill: none; stroke: #35274a; stroke-width: 14; } #arc { stroke: #c4a5ea; stroke-linecap: round; stroke-dasharray: 1; }
 #clock { position: absolute; inset: 0; display: grid; place-items: center; font-size: 68px; font-weight: 800; font-variant-numeric: tabular-nums; direction: ltr; }
 #session.wait h1 { font-size: 36px; } #session.wait p { max-width: 20em; text-wrap: balance; }
-@keyframes rise { from { opacity: 0; transform: translateY(24px); } }
+@keyframes rise { from { transform: translateY(24px); } }
 
 dialog { width: 100%; max-width: 480px; margin: auto auto 0; border: 0; border-radius: 32px 32px 0 0; background: var(--ground); color: var(--ink); padding: 24px 22px calc(env(safe-area-inset-bottom) + 22px); }
 dialog::backdrop { background: rgb(28 20 40 / .55); } dialog h2 { font-size: 24px; font-weight: 800; margin-bottom: 10px; }

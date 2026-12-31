@@ -50,14 +50,14 @@ export function isPushService(endpoint) {
   } catch (e) { return false; }
 }
 
-export async function send(sub, payload, jwk, subject) {
+export async function send(sub, payload, jwk, subject, seconds) {
   const res = await fetch(sub.endpoint, {
     method: 'POST',
     redirect: 'manual',
     headers: {
       Authorization: await identity(sub.endpoint, jwk, subject, Date.now()),
       'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
-      TTL: '3600', Urgency: 'high',      // no Topic header: Google then delays messages and drops some of them
+      TTL: String(seconds), Urgency: 'high',      // no Topic header: Google then delays messages and drops some of them
     },
     body: await encrypt(JSON.stringify(payload), sub.p256dh, sub.auth),
   });

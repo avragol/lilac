@@ -190,7 +190,7 @@
     if (!Push.can) return `<div class="page intro"><h1>כאן אין התראות</h1><p class="lead">${noPush()}</p>${button('push-later', 'להמשיך בלי התראות', 'second')}</div>`;
     return `<div class="page intro">
       <h1>נשאר להפעיל את ההתראות</h1>
-      <p class="lead">בזמן של כל סבב תגיע התראה. אם הסבב לא סומן, תגיע עוד אחת אחרי 15 דקות.</p>
+      <p class="lead">בזמן של כל סבב תגיע התראה. אם הסבב לא סומן, תגיע עוד אחת אחרי 15 דקות. בשבת אין התראות.</p>
       ${button('push-on', 'להפעיל את ההתראות')}
       <p class="small">ההתראות מגיעות רק כשיש לטלפון אינטרנט. לשרת נשלחות רק השעות, בלי שם ובלי תרופות.</p>
       ${button('push-later', 'אחר כך', 'quiet')}
@@ -380,7 +380,7 @@
   function pushSettings() {
     if (!Push.can) return `<p class="small">אין כאן התראות. ${noPush()}</p>`;
     const on = !!(S.push && S.push.on);
-    const how = !on ? 'כבויות. הטלפון לא יזכיר לטפטף.' : S.push.failed ? 'העדכון האחרון לא הגיע לשרת' : 'פועלות';
+    const how = !on ? 'כבויות. הטלפון לא יזכיר לטפטף.' : S.push.failed ? 'העדכון האחרון לא הגיע לשרת' : 'פועלות. בשבת אין התראות.';
     return `<button class="switch" role="switch" aria-checked="${on}" data-act="${on ? 'push-off' : 'push-on'}"><span>התראות<small>${how}</small></span><i></i></button>${on ? button('push-test', 'לשלוח התראת ניסיון', 'second') + '<p></p>' : ''}`;
   }
 

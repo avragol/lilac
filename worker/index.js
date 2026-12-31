@@ -3,6 +3,7 @@
  * It stores only the push address of the phone and a list of times. No name, no medicine, no history.
  */
 import { DurableObject } from 'cloudflare:workers';
+import { untilShabbat } from './shabbat.js';
 import { isPushService, send } from './webpush.js';
 
 const MAX_PHONES = 5;               // a private app: a few phones, not a public service
@@ -103,7 +104,10 @@ export class Push extends DurableObject {
       // Google answers 410 for the first ten seconds or so of a new address, so a young address gets more tries
       for (let i = 0; i < 6; i++) {
         if (i) await new Promise((r) => setTimeout(r, 4000));
-        status = await send(phone.sub, payload, JSON.parse(this.env.VAPID_JWK), this.env.APP);
+        const left = test ? Infinity : untilShabbat(Date.now());
+        if (!left) return 204;                                        // Shabbat: nothing is sent, and nothing is tried again
+        // A phone without internet gets the push up to an hour later, but never after Shabbat came in
+        status = await send(phone.sub, payload, JSON.parse(this.env.VAPID_JWK), this.env.APP, Math.min(3600, Math.floor(left / 1000)));
         if ((status !== 404 && status !== 410) || phone.born < Date.now() - MIN) break;
       }
       if (status === 404 || status === 410) this.sql.exec("UPDATE phones SET gone = 1, tested = 0, times = '[]' WHERE id = ? AND rev = ?", phone.id, phone.rev);

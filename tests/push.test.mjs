@@ -2,6 +2,7 @@ process.env.TZ = 'Asia/Jerusalem';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { untilShabbat } from '../worker/shabbat.js';
 import { encrypt, identity, isPushService } from '../worker/webpush.js';
 const require = createRequire(import.meta.url);
 const C = require('../core.js'), RX = require('../rx.js');
@@ -123,4 +124,28 @@ test('every push of the whole treatment names the drops of its own hour, also wh
       assert.equal(C.message(RX, st, ts(d, '10:15')).title, 'נועה, עכשיו ויטמין C', `${first} ${d}`);
     }
   }
+});
+
+test('no push on any Shabbat of the treatment, and every other push stays', () => {
+  const day = (t) => new Date(t).getDay(), clock = (t) => C.clock(t);
+  for (const first of RX.firstTimes) {
+    const all = C.pushTimes(RX, { ...S(), first }, ts('2026-12-31', '05:00')), quiet = all.filter((t) => !untilShabbat(t));
+    assert.equal(new Set(quiet.filter((t) => day(t) === 6).map((t) => C.dayKey(new Date(t)))).size, 16);
+    for (const t of all) {
+      const silent = !untilShabbat(t), what = `${first} ${new Date(t)}`;
+      if (day(t) < 5) assert.ok(!silent, what);                                       // Sunday to Thursday
+      if (day(t) === 5 && clock(t) < '16:00') assert.ok(!silent, what);
+      if (day(t) === 5 && clock(t) > '18:28') assert.ok(silent, what);
+      if (day(t) === 6 && clock(t) < '17:26') assert.ok(silent, what);
+      if (day(t) === 6 && clock(t) > '19:54') assert.ok(!silent, what);
+    }
+  }
+});
+
+test('the exact minutes of the first Shabbat, and of the first one in summer time', () => {
+  const silent = (d, t) => !untilShabbat(ts(d, t));
+  assert.deepEqual([silent('2027-01-01', '16:00'), silent('2027-01-01', '16:01'), silent('2027-01-02', '17:36'), silent('2027-01-02', '17:37')], [false, true, true, false]);
+  assert.deepEqual([silent('2027-03-26', '18:08'), silent('2027-03-26', '18:09'), silent('2027-03-27', '19:37'), silent('2027-03-27', '19:38')], [false, true, true, false]);
+  assert.equal(untilShabbat(ts('2027-01-01', '15:51')), 10 * C.MIN);
+  assert.equal(untilShabbat(ts('2027-04-18', '08:00')), Infinity);
 });

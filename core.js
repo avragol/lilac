@@ -115,43 +115,68 @@
     return i > 0 ? state.log[s.doses[i - 1].key] + rx.gap * MIN : s.opensAt || s.ts;
   }
 
-  /*
-   * When the server should send a push: at the time of each round, and 15 minutes later. After the
-   * five-minute wait it is one minute late, so the timer on the screen comes first.
-   * Marking a round takes its times off the list.
-   */
-  function pushTimes(rx, state, now) {
-    const out = new Set(), today = dayKey(new Date(now)), from = addDays(today, -1);      // late tears can pass midnight
-    for (let d = from > startDay(rx) ? from : startDay(rx); d <= endDay(rx); d = addDays(d, 1)) {
-      for (const s of d <= today ? dayView(rx, state, d, now) : daySlots(rx, state.first, d)) {
-        if (s.doses.every((x) => state.log[x.key])) continue;
-        const open = opens(rx, state, s);
-        out.add(state.log[s.doses[0].key] ? open + MIN : open);
-        out.add(open + 15 * MIN);
-      }
-    }
-    return [...out].filter((t) => t > now).sort((a, b) => a - b);
+  /* The daily reminder that is not a drop. It has a fixed hour. Null on days without it. */
+  function daily(rx, state, day, now) {
+    const x = rx.daily;
+    if (day < x.from || day > endDay(rx)) return null;
+    const min = toMin(x.time), ts = at(day, min), key = `${day}|${x.med}`;
+    return { key, min, ts, name: x.name, status: state.log[key] ? 'done' : now < ts ? 'next' : now < ts + WINDOW * MIN ? 'due' : 'missed' };
   }
 
-  /* The text of a push, from what is true on the phone at this moment. It names the drops that opened last. */
-  function message(rx, state, now) {
-    const name = (d) => rx.meds[d.med].name;
-    const left = (s) => s.doses.filter((d) => !state.log[d.key]).map(name).join(' ואז ');
+  /*
+   * The pushes of one day, only for what is not marked: [{ t, of, due, title, body }].
+   * Each drop has its own push, five minutes apart in a round of two, and each round has one more after 15 minutes.
+   */
+  function pushes(rx, state, day, now) {
+    const out = [], name = (d) => rx.meds[d.med].name;
     const you = state.name ? `${state.name}, ` : '';
+    for (const s of dayView(rx, state, day, now)) {
+      const left = s.doses.filter((d) => !state.log[d.key]);
+      if (!left.length) continue;
+      const hour = hhmm(s.min), open = opens(rx, state, s), first = s.doses[0];
+      const add = (t, title, body) => out.push({ t, of: `הסבב של ${hour}`, due: s.status === 'due', title: you + title, body });
+      left.forEach((d, i) => {
+        const t = open + i * rx.gap * MIN;
+        const body = left.length < s.doses.length ? `עברו ${rx.gap} דקות מאז ${name(first)}.`
+          : i > 0 ? `עוד לא טפטפת ${name(first)}? קודם ${name(first)}, ואחרי ${rx.gap} דקות ${name(d)}.`
+            : s.opensAt > s.ts ? 'עברה שעה מאז לוטמקס.'
+              : `הסבב של ${hour}.${left[1] ? ` ${name(left[1])} ב־${clock(t + rx.gap * MIN)}.` : ''}`;
+        add(t, `עכשיו ${name(d)}`, body);
+      });
+      add(open + 15 * MIN, `הסבב של ${hour} עוד לא סומן`, `${left.map(name).join(' ואז ')}. כבר טפטפת? אפשר לסמן באפליקציה.`);
+    }
+    const x = daily(rx, state, day, now);
+    if (x && x.status !== 'done') {
+      const add = (t, title, body) => out.push({ t, of: x.name, due: x.status === 'due', title: you + title, body });
+      add(x.ts, `עכשיו ${x.name}`, 'אחרי שלקחת, מסמנים באפליקציה.');
+      add(x.ts + 15 * MIN, `${x.name} עוד לא סומן`, 'כבר לקחת? אפשר לסמן באפליקציה.');
+    }
+    return out;
+  }
+
+  /* When the server should send a push, until the end of the treatment. Marking takes times off the list. */
+  function pushTimes(rx, state, now) {
+    const out = new Set(), from = addDays(dayKey(new Date(now)), -1);      // late tears can pass midnight
+    for (let d = from > startDay(rx) ? from : startDay(rx); d <= endDay(rx); d = addDays(d, 1)) {
+      for (const p of pushes(rx, state, d, now)) if (p.t > now) out.add(p.t);
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+
+  /* The text of a push that arrives now: the newest one, and what else is still open. */
+  function message(rx, state, now) {
     const soon = now + MIN, today = dayKey(new Date(now));                  // the clock of the phone can be a little behind
-    const due = [addDays(today, -1), today].flatMap((d) => dayView(rx, state, d, soon))
-      .filter((s) => s.status === 'due' && opens(rx, state, s) <= soon)
-      .sort((a, b) => opens(rx, state, b) - opens(rx, state, a));
-    if (!due.length) {
+    const list = [addDays(today, -1), today].flatMap((d) => pushes(rx, state, d, soon))
+      .filter((p) => p.due && p.t <= soon).sort((a, b) => b.t - a.t || a.title.includes('עוד לא') - b.title.includes('עוד לא'));
+    if (!list.length) {
       const next = focus(rx, state, now);
       if (!next) return { title: 'הטיפול הסתיים', body: 'אין יותר תזכורות.' };
-      return { title: 'הכול מסומן', body: `הטיפות הבאות: ${left(next)} ב־${clock(opens(rx, state, next))}.` };
+      const left = next.doses.filter((d) => !state.log[d.key]).map((d) => rx.meds[d.med].name).join(' ואז ');
+      return { title: 'הכול מסומן', body: `הטיפות הבאות: ${left} ב־${clock(opens(rx, state, next))}.` };
     }
-    const [s, older] = due, open = opens(rx, state, s);
-    const also = older ? ` גם הסבב של ${hhmm(older.min)} עוד לא סומן.` : '';
-    if (now >= open + 10 * MIN) return { title: `${you}הסבב של ${hhmm(s.min)} עוד לא סומן`, body: `${left(s)}. כבר טפטפת? אפשר לסמן באפליקציה.${also}` };
-    const why = state.log[s.doses[0].key] ? `עברו ${rx.gap} דקות מאז ${name(s.doses[0])}.` : s.opensAt > s.ts ? 'עברה שעה מאז לוטמקס.' : `הסבב של ${hhmm(s.min)}.`;
-    return { title: `${you}עכשיו ${left(s)}`, body: why + also };
+    const [{ of, title, body }] = list;
+    const also = [...new Set(list.map((p) => p.of))].filter((x) => x !== of);
+    return { title, body: body + (also.length ? ` גם ${also.join(' ו')} עוד לא ${also.length > 1 ? 'סומנו' : 'סומן'}.` : '') };
   }
 
   function changesOn(rx, day) {
@@ -195,7 +220,7 @@
 
   return {
     MIN, WINDOW, EARLY, dayKey, parseDay, addDays, addMonths, diffDays, at, hhmm, toMin, clock,
-    startDay, endDay, phaseOn, daySlots, countOn, dayView, focus, step, petals, pushTimes, message, changesOn, stats,
+    startDay, endDay, phaseOn, daySlots, countOn, dayView, focus, step, petals, daily, pushTimes, message, changesOn, stats,
     dateText, weekday, times, until,
   };
 });

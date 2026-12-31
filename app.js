@@ -174,7 +174,7 @@
   function timeView() {
     const pick = picked || '08:00';
     const slots = C.daySlots(RX, pick, todayKey() < C.startDay(RX) ? C.startDay(RX) : todayKey());
-    const at = (id) => slots.filter((s) => s.doses.some((d) => d.med === id)).map((s) => C.hhmm(s.min)).join(' · ');
+    const at = (id) => slots.filter((s) => s.doses.some((d) => d.med === id)).map((s) => C.hhmm(s.min + s.doses.findIndex((d) => d.med === id) * RX.gap)).join(' · ');
     return `<div class="page intro">
       <h1>מתי הסבב הראשון בבוקר?</h1>
       <p class="lead">שאר השעות מסתדרות לבד, לפי הדף.</p>
@@ -246,6 +246,8 @@
       return `<div class="note"><p><b>מסדרים את ההתראות:</b></p><ol><li>הגדרות, עדכונים, טיפות: מפעילים עדכונים וצלילים.</li><li>בודקים שהטלפון לא על שקט ולא במצב ריכוז.</li><li>בודקים שיש אינטרנט.</li></ol>${button('push-test', 'לשלוח שוב', 'second')}</div>`;
     }
     if (/:/.test(S.alarms)) return `<div class="note"><p><b>היומן "טיפות עיניים" כבר לא נחוץ.</b> כדי שלא יהיו התראות כפולות, מסירים אותו: באפליקציה לוח שנה, לוחצים על <b>לוחות שנה</b>, על ⓘ ליד השם, ומסירים.</p>${button('calendar-gone', 'הסרתי', 'second')}</div>`;
+    const extra = C.daily(RX, S, todayKey(), t);
+    if (extra && extra.status === 'due') return `<div class="note"><p><b>${extra.name}</b> של ${C.hhmm(extra.min)}</p>${button('daily', 'לקחתי', 'second')}</div>`;
     const line = (html) => `<div class="note"><p>${html}</p></div>`;
     const change = (day, c, when) => c.now === 0
       ? `<b>${when} כבר בלי ${med(c.med).name}.</b> לפי הדף, מפסיקים אחרי ${C.dateText(C.addDays(day, -1))}.`
@@ -276,8 +278,11 @@
     paintFlower(view);
     put($('#card'), cardHtml(C.focus(RX, S, t), t));
     put($('#notes'), noteHtml(view, t));
-    put($('#listhead'), view.length ? 'כל הטיפות של היום' : '');
-    put($('#list'), view.map((s) => `<li><button data-act="petal" data-petal="${s.petal}" class="${s.status}"><b>${C.hhmm(s.min)}</b><span>${s.doses.map((d) => no(d.med)).join('')} ${names(s)}</span><em>${STATUS[s.status]}</em></button></li>`).join(''));
+    put($('#listhead'), view.length ? 'כל התזכורות של היום' : '');
+    const rows = view.map((s) => [s.min, `<li><button data-act="petal" data-petal="${s.petal}" class="${s.status}"><b>${C.hhmm(s.min)}</b><span>${s.doses.map((d) => no(d.med)).join('')} ${names(s)}</span><em>${STATUS[s.status]}</em></button></li>`]);
+    const x = C.daily(RX, S, day, t);
+    if (x) rows.push([x.min, `<li><button data-act="daily" class="${x.status}"><b>${C.hhmm(x.min)}</b><span>${x.name}</span><em>${STATUS[x.status]}</em></button></li>`]);
+    put($('#list'), rows.sort((a, b) => a[0] - b[0]).map((r) => r[1]).join(''));
   }
 
   const SPOT = [[65, -65], [65, 65], [-65, 65], [-65, -65]];
@@ -362,7 +367,7 @@
       <details class="more"><summary>מתי מתקשרים למרפאה מיד</summary><ul><li>כאב חזק, או כאב שמתגבר</li><li>ירידה פתאומית בראייה</li><li>הפרשה, או אודם שמחמיר</li><li>מכה בעין</li></ul><p>המרפאה לא עונה? הולכים למיון עיניים.</p></details>
       <details class="more"><summary>לפני כל טיפה</summary><ul><li>שוטפים ידיים</li><li>קצה הבקבוק לא נוגע בעין</li><li>לא משפשפים את העיניים</li><li>בודקים בעלון אם צריך לנער את הבקבוק</li></ul></details>
       <details class="more"><summary>ההמתנה בין הטיפות</summary><p>5 דקות בין ${no('vigamox')} ויגמוקס ל${no('lotemax')} לוטמקס. שעה בין ${no('lotemax')} לוטמקס ל${no('tears')} דמעות.</p></details>
-      <p class="small">האפליקציה מזכירה מה כתוב בדף ולא מחליפה אותו. אם במרפאה אמרו לך משהו אחר, הולכים לפי המרפאה. הכדורים שבדף לא נמצאים כאן.</p>
+      <p class="small">האפליקציה מזכירה מה כתוב בדף ולא מחליפה אותו. אם במרפאה אמרו לך משהו אחר, הולכים לפי המרפאה. הכדורים שבדף לא נמצאים כאן. ${RX.daily.name} לא כתוב בדף, והתזכורת עליו נוספה בנפרד.</p>
       <h1>הגדרות</h1>
       <label class="field">הסבב הראשון בבוקר<select id="first">${RX.firstTimes.map((x) => `<option ${x === S.first ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="field">השם שלך<input id="name" maxlength="30" value="${esc(S.name)}"></label>
@@ -414,7 +419,7 @@
         speak(`${waited ? 'הזמן עבר. ' : ''}${m.name}, בכל עין שנותחה.`);
       } else if (st.kind === 'wait') {
         el.className = 'wait';
-        el.innerHTML = `${top}<div class="body"><div class="dial"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="88"/><circle id="arc" cx="100" cy="100" r="88" pathLength="1"/></svg><p id="clock"></p></div><h1 tabindex="-1">ואז ${m.name}</h1><p>${S.push && S.push.on && !S.push.failed ? 'אפשר לעצום עיניים, וגם לנעול את הטלפון: דקה אחרי שהזמן עובר תגיע תזכורת.' : 'אפשר לעצום עיניים. יישמע צליל כשהזמן עובר, אם המסך נשאר פתוח.'}</p></div>`;
+        el.innerHTML = `${top}<div class="body"><div class="dial"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="88"/><circle id="arc" cx="100" cy="100" r="88" pathLength="1"/></svg><p id="clock"></p></div><h1 tabindex="-1">ואז ${m.name}</h1><p>${S.push && S.push.on && !S.push.failed ? 'אפשר לעצום עיניים, וגם לנעול את הטלפון: כשהזמן עובר תגיע תזכורת.' : 'אפשר לעצום עיניים. יישמע צליל כשהזמן עובר, אם המסך נשאר פתוח.'}</p></div>`;
         speak(`עכשיו מחכים ${RX.gap} דקות, ואז ${m.name}.`);
       } else {
         const next = C.focus(RX, S, t);
@@ -444,9 +449,9 @@
   function openSheet(petal) {
     const el = $('#sheet');
     const t = now(), view = C.dayView(RX, S, todayKey(), t).filter((s) => s.petal === petal);
-    el.innerHTML = `<h2>הסבב של ${C.hhmm(view[0].min)}</h2>${view.map((s) => s.doses.map((d) => {
+    el.innerHTML = `<h2>הסבב של ${C.hhmm(view[0].min)}</h2>${view.map((s) => s.doses.map((d, i) => {
       const early = s.ts - t > C.EARLY * C.MIN;
-      return `<button class="tick" role="checkbox" aria-checked="${!!S.log[d.key]}" data-act="toggle" data-slot="${s.id}" data-key="${d.key}" data-petal="${petal}" ${early && !S.log[d.key] ? 'disabled' : ''}>${no(d.med)}<span>${med(d.med).name}<small>${C.hhmm(s.min)}</small></span><i></i></button>`;
+      return `<button class="tick" role="checkbox" aria-checked="${!!S.log[d.key]}" data-act="toggle" data-slot="${s.id}" data-key="${d.key}" data-petal="${petal}" ${early && !S.log[d.key] ? 'disabled' : ''}>${no(d.med)}<span>${med(d.med).name}<small>${C.hhmm(s.min + i * RX.gap)}</small></span><i></i></button>`;
     }).join('')).join('')}<button class="btn second" data-act="sheet-close">סגירה</button>`;
     if (!el.open) el.showModal();
   }
@@ -501,6 +506,10 @@
       else S.log[b.dataset.key] = slot.status === 'missed' || slot.status === 'before' ? slot.ts : now();      // an old dose must not delay the next one
       save(); render(); openSheet(+b.dataset.petal);
     },
+    daily() {
+      const x = C.daily(RX, S, todayKey(), now());
+      change(() => { if (S.log[x.key]) delete S.log[x.key]; else S.log[x.key] = now(); }, `${x.status === 'done' ? 'הסימון ירד' : 'סומן'}: ${x.name}`);
+    },
     'sheet-close'() { $('#sheet').close(); },
     share,
   };
@@ -536,6 +545,6 @@
   addEventListener('online', syncPush);
 
   theme(); render(); syncPush();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();

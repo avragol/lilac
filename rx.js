@@ -20,6 +20,7 @@
       lotemax: { no: 2, name: 'לוטמקס', latin: 'LOTEMAX' },
       tears: { no: 3, name: 'דמעות מלאכותיות', latin: 'TEARS NATURALE FREE' },
     },
+    daily: { med: 'vitaminC', name: 'ויטמין C', time: '10:15', from: '2026-12-31' },      // not on the sheet, added on request
     phases: [
       // From the third day (surgery day is day 1) until two weeks after the surgery
       { from: C.addDays(surgery, 2), to: C.addDays(surgery, 14), slots: four(['vigamox', 'lotemax']) },

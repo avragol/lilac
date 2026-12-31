@@ -1,6 +1,6 @@
 /* Offline copy of the app (online, the newest version always wins) and the text of each push. */
 importScripts('core.js', 'rx.js');
-const CACHE = 'lilac-1';
+const CACHE = 'lilac-2';
 const STATE = 'lilac-state';      // written by app.js, so a push can tell what is already marked
 const FILES = ['./', 'styles.css', 'core.js', 'rx.js', 'flower.js', 'push.js', 'app.js', 'manifest.webmanifest', 'icons/180.png', 'icons/192.png', 'icons/512.png'];
 

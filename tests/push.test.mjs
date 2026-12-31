@@ -40,28 +40,38 @@ test('the server calls push services only', () => {
   for (const bad of ['http://web.push.apple.com/a', 'https://web.push.apple.com.evil.com/a', 'https://evilpush.apple.com.co/', 'https://xpush.apple.com/', 'https://a@localhost/', 'https://web.push.apple.com:8443/', 'x', undefined]) assert.ok(!isPushService(bad), bad);
 });
 
-test('push times: at each round, and 15 minutes later', () => {
-  assert.deepEqual(clocks(S(), ts('2027-01-01', '07:00')), ['08:00', '08:15', '09:05', '09:20', '12:00', '12:15', '13:05', '13:20', '16:00', '16:15', '17:05', '17:20', '20:00', '20:15', '21:05', '21:20']);
+test('push times: each drop at its own hour, one more after 15 minutes, and vitamin C at 10:15', () => {
+  const four = (h) => [`${h}:00`, `${h}:05`, `${h}:15`], tears = (h) => [`${h}:05`, `${h}:20`];
+  assert.deepEqual(clocks(S(), ts('2027-01-01', '07:00')), [...four('08'), ...tears('09'), '10:15', '10:30', ...four('12'), ...tears('13'), ...four('16'), ...tears('17'), ...four('20'), ...tears('21')]);
 });
 
-test('every round of the sheet has a push at its exact time, for each first time', () => {
+test('without Vigamox, Lotemax is at the hour of the round', () => {
+  const day = C.pushTimes(RX, S(), ts('2027-01-06', '05:00')).filter((t) => t < ts('2027-01-06', '10:00')).map(C.clock);
+  assert.deepEqual(day, ['08:00', '08:15', '09:05', '09:20']);
+  assert.equal(C.message(RX, S(), ts('2027-01-06', '08:00')).title, 'נועה, עכשיו לוטמקס');
+});
+
+test('every drop of the sheet has a push at its exact time, for each first time', () => {
   const now = ts('2026-12-31', '05:00');
   for (const first of RX.firstTimes) {
-    const got = new Set(C.pushTimes(RX, { ...S(), first }, now)), want = [];
-    for (let d = '2026-12-31'; d <= C.endDay(RX); d = C.addDays(d, 1)) want.push(...C.daySlots(RX, first, d).map((s) => s.ts));
-    assert.equal(want.length, 806);
-    for (const t of want) { assert.ok(got.has(t), new Date(t).toString()); assert.ok(got.has(t + 15 * C.MIN)); }
-    assert.equal(got.size, 1612);
-    assert.ok(got.size < 2000);                                   // the limit of the server
+    const got = new Set(C.pushTimes(RX, { ...S(), first }, now)), want = new Set();
+    for (let d = '2026-12-31'; d <= C.endDay(RX); d = C.addDays(d, 1)) {
+      for (const s of C.daySlots(RX, first, d)) { s.doses.forEach((x, i) => want.add(s.ts + i * 5 * C.MIN)); want.add(s.ts + 15 * C.MIN); }
+      want.add(ts(d, '10:15')); want.add(ts(d, '10:30'));
+    }
+    assert.deepEqual([...got].sort(), [...want].sort());
+    assert.ok(got.size < 2000, String(got.size));                                   // the limit of the server
   }
 });
 
 test('push times follow what she marks', () => {
-  const st = S(), t = ts('2027-01-01', '08:20');
+  const st = S(), t = ts('2027-01-01', '08:03');
   st.log['2027-01-01|0|vigamox'] = t;
-  assert.deepEqual(clocks(st, t).slice(0, 3), ['08:26', '08:40', '09:05']);      // Lotemax, one minute after the wait
-  st.log['2027-01-01|0|lotemax'] = t + 6 * C.MIN;
-  assert.deepEqual(clocks(st, t + 6 * C.MIN).slice(0, 3), ['09:26', '09:41', '12:00']);      // late tears
+  assert.deepEqual(clocks(st, t).slice(0, 3), ['08:08', '08:23', '09:05']);      // never less than five minutes after Vigamox
+  st.log['2027-01-01|0|lotemax'] = ts('2027-01-01', '08:26');
+  assert.deepEqual(clocks(st, ts('2027-01-01', '08:26')).slice(0, 4), ['09:26', '09:41', '10:15', '10:30']);      // late tears
+  st.log['2027-01-01|vitaminC'] = ts('2027-01-01', '08:30');
+  assert.ok(!clocks(st, ts('2027-01-01', '08:30')).includes('10:15'));
   for (const s of C.daySlots(RX, '08:00', '2027-01-01')) for (const d of s.doses) st.log[d.key] = s.ts;
   assert.deepEqual(clocks(st, t), []);
 });
@@ -78,28 +88,39 @@ test('late tears after midnight still get a push with the right text', () => {
 
 test('the text says what is true now', () => {
   const st = S(), at = (t) => { const m = C.message(RX, st, ts('2027-01-01', t)); return `${m.title} | ${m.body}`; };
-  assert.equal(at('08:00'), 'נועה, עכשיו ויגמוקס ואז לוטמקס | הסבב של 08:00.');
+  assert.equal(at('08:00'), 'נועה, עכשיו ויגמוקס | הסבב של 08:00. לוטמקס ב־08:05.');
   assert.equal(at('07:59'), at('08:00'));                         // the clock of the phone is a little behind
+  assert.equal(at('08:05'), 'נועה, עכשיו לוטמקס | עוד לא טפטפת ויגמוקס? קודם ויגמוקס, ואחרי 5 דקות לוטמקס.');
   assert.equal(at('08:15'), 'נועה, הסבב של 08:00 עוד לא סומן | ויגמוקס ואז לוטמקס. כבר טפטפת? אפשר לסמן באפליקציה.');
   assert.equal(at('09:05'), 'נועה, עכשיו דמעות מלאכותיות | הסבב של 09:05. גם הסבב של 08:00 עוד לא סומן.');      // the drops of now come first
   st.log['2027-01-01|0|vigamox'] = ts('2027-01-01', '08:20');
-  assert.equal(at('08:26'), 'נועה, עכשיו לוטמקס | עברו 5 דקות מאז ויגמוקס.');
+  assert.equal(at('08:25'), 'נועה, עכשיו לוטמקס | עברו 5 דקות מאז ויגמוקס.');
   assert.equal(at('08:40'), 'נועה, הסבב של 08:00 עוד לא סומן | לוטמקס. כבר טפטפת? אפשר לסמן באפליקציה.');
   st.log['2027-01-01|0|lotemax'] = ts('2027-01-01', '08:26');
   assert.equal(at('08:40'), 'הכול מסומן | הטיפות הבאות: דמעות מלאכותיות ב־09:26.');
   assert.equal(at('09:26'), 'נועה, עכשיו דמעות מלאכותיות | עברה שעה מאז לוטמקס.');
-  assert.equal(at('09:41'), 'נועה, הסבב של 09:05 עוד לא סומן | דמעות מלאכותיות. כבר טפטפת? אפשר לסמן באפליקציה.');
-  st.log['2027-01-01|65|tears'] = ts('2027-01-01', '09:42');
-  assert.equal(at('09:50'), 'הכול מסומן | הטיפות הבאות: ויגמוקס ואז לוטמקס ב־12:00.');
+  assert.equal(at('10:15'), 'נועה, עכשיו ויטמין C | אחרי שלקחת, מסמנים באפליקציה. גם הסבב של 09:05 עוד לא סומן.');
+  st.log['2027-01-01|65|tears'] = ts('2027-01-01', '10:16');
+  assert.equal(at('10:30'), 'נועה, ויטמין C עוד לא סומן | כבר לקחת? אפשר לסמן באפליקציה.');
+  assert.equal(at('12:00'), 'נועה, עכשיו ויגמוקס | הסבב של 12:00. לוטמקס ב־12:05. גם ויטמין C עוד לא סומן.');
+  st.log['2027-01-01|vitaminC'] = ts('2027-01-01', '10:31');
+  assert.equal(at('10:40'), 'הכול מסומן | הטיפות הבאות: ויגמוקס ואז לוטמקס ב־12:00.');
+});
+
+test('two pushes at the same minute become one text that names both', () => {
+  const at = (first, t) => { const m = C.message(RX, { ...S(), first }, ts('2027-01-01', t)); return `${m.title} | ${m.body}`; };
+  assert.equal(at('10:00', '10:15'), 'נועה, עכשיו ויטמין C | אחרי שלקחת, מסמנים באפליקציה. גם הסבב של 10:00 עוד לא סומן.');
+  assert.match(at('06:30', '10:30'), /^נועה, עכשיו ויגמוקס \| הסבב של 10:30\. לוטמקס ב־10:35\. גם .*ויטמין C עוד לא סומ/);
 });
 
 test('every push of the whole treatment names the drops of its own hour, also when nothing is ever marked', () => {
-  const st = S();
-  for (let d = '2026-12-31'; d <= C.endDay(RX); d = C.addDays(d, 1)) {
-    for (const s of C.daySlots(RX, '08:00', d)) {
-      const names = s.doses.map((x) => RX.meds[x.med].name).join(' ואז ');
-      assert.equal(C.message(RX, st, s.ts).title, `נועה, עכשיו ${names}`, s.id);
-      assert.ok(C.message(RX, st, s.ts + 15 * C.MIN).body.startsWith(`${names}. כבר`), s.id);
+  for (const first of RX.firstTimes) {
+    const st = { ...S(), first };
+    for (let d = '2026-12-31'; d <= C.endDay(RX); d = C.addDays(d, 1)) {
+      for (const s of C.daySlots(RX, first, d)) {
+        s.doses.forEach((x, i) => assert.equal(C.message(RX, st, s.ts + i * 5 * C.MIN).title, `נועה, עכשיו ${RX.meds[x.med].name}`, `${first} ${s.id}`));
+      }
+      assert.equal(C.message(RX, st, ts(d, '10:15')).title, 'נועה, עכשיו ויטמין C', `${first} ${d}`);
     }
   }
 });
